@@ -318,6 +318,9 @@ class NumpyAgentDataSet[A: Agent]:
 
     Uses swap-with-last removal to keep data contiguous, allowing views.
 
+    A field an agent never sets reads as NaN, or as 0 if the dtype has no NaN
+    (such as integers).
+
     Note:
         This class does not inherit from BaseDataSet because it doesn't
         use the attrgetter-based collection mechanism.
@@ -364,8 +367,12 @@ class NumpyAgentDataSet[A: Agent]:
         self.dtype = dtype
         self._index_in_table = f"_index_datatable_{name}"
 
-        # Core data storage - always contiguous from 0 to _n_active-1
-        self._agent_data: np.ndarray = np.empty((n, len(self._attributes)), dtype=dtype)
+        # Core data storage - always contiguous from 0 to _n_active-1. Rows not in
+        # use hold the fill value, so a field an agent never sets reads as missing.
+        self._fill_value = np.nan if np.issubdtype(dtype, np.inexact) else 0
+        self._agent_data: np.ndarray = np.full(
+            (n, len(self._attributes)), self._fill_value, dtype=dtype
+        )
         self._agent_ids: np.ndarray = np.zeros(n, dtype=int)
         self._n_active = 0
 
@@ -432,7 +439,9 @@ class NumpyAgentDataSet[A: Agent]:
         growth = max(int(current_size * (self._GROWTH_FACTOR - 1)), self._MIN_GROWTH)
         new_size = current_size + growth
 
-        new_data = np.empty((new_size, len(self._attributes)), dtype=self.dtype)
+        new_data = np.full(
+            (new_size, len(self._attributes)), self._fill_value, dtype=self.dtype
+        )
         new_data[:current_size] = self._agent_data
         self._agent_data = new_data
 
@@ -514,6 +523,9 @@ class NumpyAgentDataSet[A: Agent]:
 
             self._agent_to_index[swapped_agent] = index
             self._index_to_agent[index] = swapped_agent
+
+        # Clear the freed row, so the next agent to use it starts without values
+        self._agent_data[last_index] = self._fill_value
 
         # Remove the agent
         del self._agent_to_index[agent]

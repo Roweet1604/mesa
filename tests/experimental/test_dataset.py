@@ -657,6 +657,39 @@ def test_numpy_agent_dataset_value_set_before_the_agent_joins():
     assert dataset.data[:, 0].tolist() == [5.0]
 
 
+@pytest.mark.parametrize(
+    ("dtype", "missing"), [(np.float64, np.nan), (np.float32, np.nan), (np.int64, 0)]
+)
+def test_numpy_agent_dataset_field_an_agent_never_sets(dtype, missing):
+    """An unset field reads as missing, not as a removed agent's value (#4660)."""
+
+    class Tree(Agent):
+        def __init__(self, model, wealth=None):
+            super().__init__(model)
+            if wealth is not None:
+                self.wealth = wealth
+
+    model = Model(rng=1)
+    dataset = model.data_registry.track_agents_numpy(
+        Tree, "trees", "wealth", n=3, dtype=dtype
+    )
+
+    # The last tree moves into the first one's row, which frees the last row.
+    first, _, last = (Tree(model, wealth) for wealth in (10, 20, 30))
+    first.remove()
+    assert last.wealth == 30
+
+    # One tree reuses the freed row, the others are in rows added by expansion.
+    unset = [Tree(model) for _ in range(5)]
+    np.testing.assert_array_equal([tree.wealth for tree in unset], [missing] * 5)
+    np.testing.assert_array_equal(dataset.data[:, 0], [30, 20] + [missing] * 5)
+
+    # Rows of a new dataset that no agent has used yet.
+    other_model = Model(rng=1)
+    other_model.data_registry.track_agents_numpy(Tree, "trees", "wealth", dtype=dtype)
+    np.testing.assert_array_equal(Tree(other_model).wealth, missing)
+
+
 def test_numpy_agent_dataset_other_attributes_of_a_tracked_class():
     """A model tracking one attribute leaves another model's tracked attribute alone."""
 
